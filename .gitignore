@@ -1,5 +1,10 @@
 __pycache__/
 *.pyc
 .venv/
+venv/
 .env
 *.sqlite3
+staticfiles/
+.vercel
+.idea/
+.vscode/

@@ -1,16 +1,56 @@
+"""Настройки SkillSwap.
+
+Вся конфигурация, зависящая от окружения, читается из переменных окружения
+(см. .env.example). Без переменных проект запускается локально на SQLite
+в режиме разработки; для продакшна достаточно задать DJANGO_DEBUG=0,
+DJANGO_SECRET_KEY, DJANGO_ALLOWED_HOSTS и DATABASE_URL.
+"""
 import os
 from pathlib import Path
 
+import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Локальный .env (если есть) — удобно при разработке; на сервере переменные задаёт окружение.
+try:
+    from dotenv import load_dotenv
 
-def env(name, default):
+    load_dotenv(BASE_DIR / ".env")
+except ImportError:  # python-dotenv не обязателен
+    pass
+
+
+def env(name, default=None):
     return os.environ.get(name, default)
 
 
-SECRET_KEY = env("DJANGO_SECRET_KEY", "dev-insecure-key-change-me")
-DEBUG = env("DJANGO_DEBUG", "1") == "1"
-ALLOWED_HOSTS = env("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+def env_bool(name, default=False):
+    return env(name, "1" if default else "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def env_list(name, default=""):
+    return [x.strip() for x in env(name, default).split(",") if x.strip()]
+
+
+DEBUG = env_bool("DJANGO_DEBUG", True)
+
+_DEV_KEY = "dev-insecure-key-change-me"
+SECRET_KEY = env("DJANGO_SECRET_KEY", _DEV_KEY)
+if not DEBUG and SECRET_KEY == _DEV_KEY:
+    raise ImproperlyConfigured("В продакшне (DJANGO_DEBUG=0) нужно задать DJANGO_SECRET_KEY.")
+
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
+# Vercel сам передаёт домен деплоя — добавляем его, чтобы превью-сборки тоже открывались.
+if env("VERCEL_URL"):
+    ALLOWED_HOSTS.append(env("VERCEL_URL"))
+CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS") + [
+    f"https://{h.lstrip('.')}" for h in ALLOWED_HOSTS if h not in ("localhost", "127.0.0.1", "*")
+]
+
+SITE_NAME = "SkillSwap"
+GOOGLE_CLIENT_ID = env("GOOGLE_CLIENT_ID", "")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -18,6 +58,7 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
+    "whitenoise.runserver_nostatic",
     "django.contrib.staticfiles",
     "rest_framework",
     "rest_framework.authtoken",
@@ -26,6 +67,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -52,11 +94,15 @@ TEMPLATES = [
     }
 ]
 
+# DATABASE_URL (postgres://user:pass@host:5432/db) имеет приоритет; иначе — локальный SQLite.
+_sqlite_path = Path(env("SQLITE_DB_PATH", str(BASE_DIR / "db.sqlite3")))
 DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": Path(env("SQLITE_DB_PATH", str(BASE_DIR / "db.sqlite3"))),
-    }
+    "default": dj_database_url.config(
+        default=f"sqlite:///{_sqlite_path}",
+        conn_max_age=int(env("DB_CONN_MAX_AGE", "60")),
+        conn_health_checks=True,
+        ssl_require=env_bool("DB_SSL_REQUIRE", False),
+    )
 }
 
 AUTH_USER_MODEL = "swap.User"
@@ -73,7 +119,15 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "frontend" / "static"]
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"
+        if not DEBUG else "django.contrib.staticfiles.storage.StaticFilesStorage"
+    },
+}
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
@@ -83,4 +137,35 @@ REST_FRAMEWORK = {
     "URL_FORMAT_OVERRIDE": None,
     "DEFAULT_PAGINATION_CLASS": "swap.pagination.DefaultPagination",
     "EXCEPTION_HANDLER": "swap.exceptions.handler",
+    # Ограничение частоты только для входа/регистрации — защита от перебора паролей.
+    "DEFAULT_THROTTLE_RATES": {
+        "auth": env("THROTTLE_AUTH", "20/min"),
+    },
+}
+
+# ---------- безопасность (включается автоматически при DEBUG=0) ----------
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT", True)
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = int(env("DJANGO_HSTS_SECONDS", "2592000"))  # 30 дней
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+    # Google Identity Services открывает всплывающее окно — нужен same-origin-allow-popups.
+    SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin-allow-popups"
+    X_FRAME_OPTIONS = "DENY"
+# Preload в списки браузеров — отдельное решение владельца домена, не включаем по умолчанию.
+SILENCED_SYSTEM_CHECKS = ["security.W021"]
+# healthcheck должен отвечать по HTTP внутри Docker-сети
+SECURE_REDIRECT_EXEMPT = [r"^api/health$"]
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"plain": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
+    "root": {"handlers": ["console"], "level": env("LOG_LEVEL", "INFO")},
+    "loggers": {"django.db.backends": {"level": "WARNING"}},
 }

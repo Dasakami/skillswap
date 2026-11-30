@@ -303,3 +303,27 @@ class ModerationTests(Base):
             {"action": "dismiss", "reason": "Повторная обработка"},
             format="json",
         ).status_code, 409)
+
+
+class InfrastructureTests(Base):
+    def test_health_ok(self):
+        r = self.anon().get("/api/health")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {"status": "ok", "db": True})
+
+    def test_login_is_throttled(self):
+        from django.core.cache import cache
+        from rest_framework.settings import api_settings
+        from rest_framework.throttling import ScopedRateThrottle
+
+        cache.clear()
+        old = ScopedRateThrottle.THROTTLE_RATES
+        ScopedRateThrottle.THROTTLE_RATES = {**api_settings.DEFAULT_THROTTLE_RATES, "auth": "3/min"}
+        try:
+            codes = [self.anon().post("/api/auth/login", {"username": "author", "password": "wrong"}).status_code
+                     for _ in range(4)]
+        finally:
+            ScopedRateThrottle.THROTTLE_RATES = old
+            cache.clear()
+        self.assertEqual(codes[:3], [400, 400, 400])
+        self.assertEqual(codes[3], 429)
