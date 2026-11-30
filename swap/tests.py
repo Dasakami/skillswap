@@ -397,3 +397,135 @@ class GoogleLoginTests(Base):
             r = self.anon().post("/api/auth/google", {"credential": "x"})
             self.assertEqual(r.status_code, 400)
             self.assertIsNone(self.anon().get("/api/config").json()["google_client_id"])
+
+
+class AdminApiTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.admin = User.objects.create_user("boss", "boss@x.io", PW, role="admin")
+        self.root = User.objects.create_superuser("root", "root@x.io", PW)
+
+    def test_only_admin_role_has_access(self):
+        urls = ["/api/admin/stats", "/api/admin/users", "/api/admin/categories", "/api/admin/offers"]
+        for url in urls:
+            self.assertEqual(self.anon().get(url).status_code, 401, url)
+            self.assertEqual(self.as_(self.student).get(url).status_code, 403, url)
+            self.assertEqual(self.as_(self.mod).get(url).status_code, 403, url)  # модератор — не админ
+            self.assertEqual(self.as_(self.admin).get(url).status_code, 200, url)
+            self.assertEqual(self.as_(self.root).get(url).status_code, 200, url)
+
+    def test_stats(self):
+        req = self.make_request(status="completed")
+        Review.objects.create(request=req, author=self.student, score=4)
+        d = self.as_(self.admin).get("/api/admin/stats").json()
+        self.assertEqual(d["users"]["total"], 7)
+        self.assertEqual(d["users"]["by_role"]["moderator"], 1)
+        self.assertEqual(d["offers"]["by_status"]["active"], 1)
+        self.assertEqual(d["requests"]["by_status"]["completed"], 1)
+        self.assertEqual(d["reviews"], {"count": 1, "avg": 4.0})
+        self.assertEqual(len(d["registrations"]), 14)
+        self.assertEqual(d["top_authors"][0]["id"], self.author.id)
+
+    def test_user_search_and_filters(self):
+        c = self.as_(self.admin)
+        self.assertEqual([u["username"] for u in c.get("/api/admin/users?q=student2").json()["results"]], ["student2"])
+        self.assertEqual(c.get("/api/admin/users?role=moderator").json()["count"], 1)
+        self.student.is_active = False
+        self.student.save()
+        self.assertEqual(c.get("/api/admin/users?is_active=false").json()["count"], 1)
+
+    def test_change_role_and_block(self):
+        from rest_framework.authtoken.models import Token
+        Token.objects.create(user=self.student)
+        c = self.as_(self.admin)
+        r = c.patch(f"/api/admin/users/{self.student.id}", {"role": "moderator", "is_active": False}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.student.refresh_from_db()
+        self.assertEqual((self.student.role, self.student.is_active), ("moderator", False))
+        self.assertFalse(Token.objects.filter(user=self.student).exists())
+        # заблокированный не может войти
+        r = self.anon().post("/api/auth/login", {"username": "student", "password": PW})
+        self.assertEqual(r.status_code, 400)
+
+    def test_username_and_email_are_read_only(self):
+        self.as_(self.admin).patch(f"/api/admin/users/{self.student.id}", {"username": "hacked", "email": "h@x.io"}, format="json")
+        self.student.refresh_from_db()
+        self.assertEqual((self.student.username, self.student.email), ("student", "s@x.io"))
+
+    def test_cannot_change_self_or_superuser(self):
+        c = self.as_(self.admin)
+        self.assertEqual(c.patch(f"/api/admin/users/{self.admin.id}", {"is_active": False}, format="json").status_code, 403)
+        self.assertEqual(c.patch(f"/api/admin/users/{self.root.id}", {"role": "participant"}, format="json").status_code, 403)
+        self.assertEqual(self.as_(self.root).patch(f"/api/admin/users/{self.admin.id}", {"role": "moderator"},
+                                                   format="json").status_code, 200)
+
+    def test_invalid_role(self):
+        r = self.as_(self.admin).patch(f"/api/admin/users/{self.student.id}", {"role": "god"}, format="json")
+        self.assertEqual(r.status_code, 400)
+
+    def test_categories_crud(self):
+        c = self.as_(self.admin)
+        r = c.post("/api/admin/categories", {"name": "Music Theory"}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.json()["slug"], "music-theory")
+        cid = r.json()["id"]
+        self.assertEqual(c.post("/api/admin/categories", {"name": "music theory"}, format="json").status_code, 400)
+        r = c.patch(f"/api/admin/categories/{cid}", {"name": "Теория музыки"}, format="json")
+        self.assertEqual(r.json()["name"], "Теория музыки")
+        self.assertEqual(r.json()["slug"], "music-theory")  # slug не меняется при переименовании
+        self.assertEqual(c.delete(f"/api/admin/categories/{cid}").status_code, 204)
+        # категорию с предложениями удалить нельзя
+        self.assertEqual(c.delete(f"/api/admin/categories/{self.cat.id}").status_code, 409)
+
+    def test_cyrillic_category_gets_slug(self):
+        r = self.as_(self.admin).post("/api/admin/categories", {"name": "Шахматы"}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertTrue(r.json()["slug"])
+
+    def test_offers_list_includes_hidden(self):
+        Offer.objects.filter(pk=self.offer.pk).update(status="hidden")
+        d = self.as_(self.admin).get("/api/admin/offers?status=hidden").json()
+        self.assertEqual(d["count"], 1)
+        self.assertEqual(d["results"][0]["id"], self.offer.id)
+
+    def test_me_exposes_is_admin(self):
+        self.assertTrue(self.as_(self.admin).get("/api/me").json()["is_admin"])
+        self.assertFalse(self.as_(self.mod).get("/api/me").json()["is_admin"])
+
+
+class LastLoginTests(Base):
+    def test_login_updates_last_login(self):
+        self.assertIsNone(self.student.last_login)
+        self.anon().post("/api/auth/login", {"username": "student", "password": PW})
+        self.student.refresh_from_db()
+        self.assertIsNotNone(self.student.last_login)
+
+
+class DjangoAdminSmokeTests(Base):
+    def test_changelists_and_forms_open(self):
+        from django.contrib import admin as dj_admin
+        from django.test import Client
+        root = User.objects.create_superuser("root", "root@x.io", PW)
+        req = self.make_request(status="completed")
+        Review.objects.create(request=req, author=self.student, score=5)
+        Report.objects.create(reporter=self.student, offer=self.offer, reason="Тестовая жалоба")
+        c = Client()
+        c.force_login(root)
+        for model in dj_admin.site._registry:
+            base = f"/admin/{model._meta.app_label}/{model._meta.model_name}/"
+            self.assertEqual(c.get(base).status_code, 200, base)
+            self.assertEqual(c.get(base + "?q=test").status_code, 200, base)
+            obj = model.objects.first()
+            if obj is not None:
+                self.assertEqual(c.get(f"{base}{obj.pk}/change/").status_code, 200, base)
+
+    def test_block_action_skips_self(self):
+        from django.test import Client
+        root = User.objects.create_superuser("root", "root@x.io", PW)
+        c = Client()
+        c.force_login(root)
+        c.post("/admin/swap/user/", {"action": "block_users", "_selected_action": [root.pk, self.student.pk]})
+        root.refresh_from_db()
+        self.student.refresh_from_db()
+        self.assertTrue(root.is_active)
+        self.assertFalse(self.student.is_active)

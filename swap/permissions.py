@@ -9,6 +9,14 @@ class IsModerator(BasePermission):
         return bool(u and u.is_authenticated and u.is_moderator)
 
 
+class IsAdminRole(BasePermission):
+    message = "Требуется роль администратора."
+
+    def has_permission(self, request, view):
+        u = request.user
+        return bool(u and u.is_authenticated and u.is_admin)
+
+
 class IsOfferAuthor(BasePermission):
     message = "Только автор предложения может это делать."
 

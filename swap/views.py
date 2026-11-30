@@ -1,3 +1,4 @@
+from django.contrib.auth.models import update_last_login
 from django.db import IntegrityError, transaction
 from django.db.models import Avg, Exists, OuterRef, Prefetch, Q
 from django.shortcuts import get_object_or_404
@@ -65,6 +66,7 @@ class LoginView(AuthThrottleMixin, APIView):
         ser = LoginSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         user = ser.validated_data["user"]
+        update_last_login(None, user)
         token, _ = Token.objects.get_or_create(user=user)
         return Response({"token": token.key, "user": MeSerializer(user).data})
 
@@ -78,6 +80,7 @@ class GoogleLoginView(AuthThrottleMixin, APIView):
         ser.is_valid(raise_exception=True)
         claims = google_auth.verify_google_token(ser.validated_data["credential"])
         user, created = google_auth.get_or_create_google_user(claims)
+        update_last_login(None, user)
         token, _ = Token.objects.get_or_create(user=user)
         return Response({"token": token.key, "user": MeSerializer(user).data, "created": created},
                         status=201 if created else 200)

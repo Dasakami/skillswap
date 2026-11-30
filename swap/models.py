@@ -65,6 +65,10 @@ class User(AbstractUser):
     def is_moderator(self):
         return self.is_superuser or self.role in (self.Role.MODERATOR, self.Role.ADMIN)
 
+    @property
+    def is_admin(self):
+        return self.is_superuser or self.role == self.Role.ADMIN
+
 
 class Profile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="profile")

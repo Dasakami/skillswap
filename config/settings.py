@@ -6,6 +6,7 @@
 DJANGO_SECRET_KEY, DJANGO_ALLOWED_HOSTS и DATABASE_URL.
 """
 import os
+import sys
 from pathlib import Path
 
 import dj_database_url
@@ -169,3 +170,7 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": env("LOG_LEVEL", "INFO")},
     "loggers": {"django.db.backends": {"level": "WARNING"}},
 }
+if "test" in sys.argv[1:2]:
+    # В тестах 4xx — ожидаемое поведение, не засоряем вывод
+    LOGGING["loggers"]["django.request"] = {"level": "ERROR"}
+    WHITENOISE_AUTOREFRESH = True
