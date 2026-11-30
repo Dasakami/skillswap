@@ -59,6 +59,22 @@ class LoginSerializer(serializers.Serializer):
         return attrs
 
 
+class PasswordChangeSerializer(serializers.Serializer):
+    current_password = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False)
+    new_password = serializers.CharField(min_length=8, max_length=128, trim_whitespace=False)
+
+    def validate(self, attrs):
+        user = self.context["request"].user
+        # у аккаунта, созданного через Google, пароля нет — текущий не спрашиваем
+        if user.has_usable_password() and not user.check_password(attrs.get("current_password", "")):
+            raise serializers.ValidationError({"current_password": ["Текущий пароль указан неверно."]})
+        try:
+            django_validate_password(attrs["new_password"], user)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"new_password": list(exc.messages)})
+        return attrs
+
+
 class GoogleLoginSerializer(serializers.Serializer):
     credential = serializers.CharField(max_length=4096)
 

@@ -203,3 +203,4 @@ summary:hover { color: var(--pen); }
   .tt-time { grid-column: 2; justify-self: start; }
   .card { padding: 14px; }
 }
+label input, label select, label textarea { font-weight: 500; }
