@@ -55,17 +55,26 @@ async function logout() { try { await api("/auth/logout", { method: "POST" }); }
 function need() { if (!me) { location.hash = "#/login"; throw { status: -1 }; } }
 
 function renderNav() {
-  $("#nav").innerHTML = `<a href="#/">Каталог</a>` + (me
+  const nav = $("#nav");
+  nav.innerHTML = `<a href="#/catalog">Каталог</a>` + (me
     ? `<a href="#/my-offers">Мои предложения</a><a href="#/meetings">Мои встречи</a>`
       + (me.is_moderator ? `<a href="#/moderation">Модерация</a>` : "")
       + (me.is_admin ? `<a href="#/admin">Админ-панель</a>` : "")
       + `<a href="#/profile">${esc(me.first_name || me.username)}</a><a href="#" data-act="logout">Выйти</a>`
-    : `<a href="#/login">Войти</a><a href="#/register">Регистрация</a>`);
+    : `<a href="#/how">Как это работает</a><a href="#/login">Войти</a><a class="nav-cta" href="#/register">Регистрация</a>`);
+  const h = location.hash || "#/";
+  nav.querySelectorAll("a[href^='#/']").forEach(a => {
+    const on = a.getAttribute("href") === h || (a.getAttribute("href") === "#/catalog" && h.startsWith("#/offer/"));
+    a.classList.toggle("active", on);
+    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  });
+  nav.classList.remove("open");
+  $(".burger").setAttribute("aria-expanded", "false");
 }
 
 // ---------- маршрутизация ----------
 const routes = [
-  [/^#\/?$/, catalog], [/^#\/offer\/(\d+)$/, offerPage], [/^#\/user\/(\d+)$/, userPage],
+  [/^#\/catalog$/, catalog], [/^#\/offer\/(\d+)$/, offerPage], [/^#\/user\/(\d+)$/, userPage],
   [/^#\/my-offers$/, myOffers], [/^#\/meetings$/, meetings], [/^#\/moderation$/, moderation],
   [/^#\/profile$/, profile], [/^#\/login$/, loginPage], [/^#\/register$/, registerPage],
 ];
@@ -76,6 +85,7 @@ async function route() {
     const m = h.match(re);
     if (m) {
       app.innerHTML = '<p class="muted">Загрузка…</p>'; app.className = "";
+      if (route.last !== h) { window.scrollTo(0, 0); route.last = h; }
       try { await fn(...m.slice(1)); } catch (e) { if (e.status !== -1) errorPage(e); }
       return;
     }
@@ -84,23 +94,29 @@ async function route() {
 }
 function errorPage(e) {
   if (e.status === 401) { location.hash = "#/login"; return; }
-  const [code, text] = e.status === 403 ? ["403", "Доступ запрещён"] : e.status === 404 ? ["404", "Страница не найдена"] : ["Ошибка", msg(e)];
-  app.innerHTML = `<h2>${code}</h2><p>${esc(text)}</p><a href="#/">В каталог</a>`;
+  const [code, title, text] = e.status === 403
+    ? ["403", "Сюда нельзя", "У вашей роли нет доступа к этой странице. Если это ошибка, напишите администратору."]
+    : e.status === 404
+      ? ["404", "Такой страницы нет", "Возможно, предложение скрыли или ссылка устарела. Найдите похожее занятие в каталоге."]
+      : ["!", "Не получилось загрузить страницу", msg(e)];
+  app.innerHTML = `<section class="not-found"><div class="code" aria-hidden="true">${code}</div><h1>${title}</h1>
+    <p>${esc(text)}</p><div class="row"><a class="btn" href="#/catalog">Открыть каталог</a><a class="btn sec" href="#/">На главную</a></div></section>`;
 }
 
 // ---------- каталог ----------
 const cf = { q: "", category: "", level: "", format: "", page: 1, fav: false };
+const offerMeta = o => `<ul class="meta"><li>${esc(o.category_name)}</li><li>${LEVEL[o.level]}</li><li>${o.duration_minutes} мин</li><li>${FORMAT[o.format]}</li><li><a href="#/user/${o.author}">${esc(o.author_name)}</a></li></ul>`;
 const offerCard = o => `<article class="card">
   <h3><a href="#/offer/${o.id}">${esc(o.title)}</a></h3>
-  <p class="muted">${esc(o.category_name)} · ${LEVEL[o.level]} · ${o.duration_minutes} мин · ${FORMAT[o.format]} · <a href="#/user/${o.author}">${esc(o.author_name)}</a></p>
-  <p>${esc(o.description.slice(0, 160))}</p>
+  ${offerMeta(o)}
+  <p>${esc(o.description.length > 160 ? o.description.slice(0, 160) + "…" : o.description)}</p>
   <p class="muted">Свободных слотов: ${o.slots.filter(s => !s.is_taken).length}</p>
   ${me && me.id !== o.author ? `<button class="sec" data-act="fav" data-id="${o.id}" data-on="${o.is_favorite ? 1 : 0}">${o.is_favorite ? "★ В избранном" : "☆ В избранное"}</button>` : ""}
 </article>`;
 
 async function catalog() {
   const cats = await api("/categories");
-  app.innerHTML = `<h2>Каталог</h2>
+  app.innerHTML = `<h1>Каталог</h1>
   <form id="f" class="filters">
     <input name="q" placeholder="Поиск по теме" value="${esc(cf.q)}">
     <select name="category"><option value="">Все категории</option>${cats.map(c => `<option value="${c.id}" ${cf.category == c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
@@ -124,7 +140,7 @@ async function loadList() {
   for (const k of ["q", "category", "level", "format"]) if (cf[k]) p.set(k, cf[k]);
   try {
     const d = await api((cf.fav ? "/offers/favorites" : "/offers") + "?" + p);
-    list.innerHTML = d.results.length ? d.results.map(offerCard).join("") : '<p class="muted">Ничего не найдено.</p>';
+    list.innerHTML = d.results.length ? d.results.map(offerCard).join("") : '<div class="card"><p>По этим фильтрам занятий нет.</p><p class="muted">Сбросьте часть фильтров или <a href="#/my-offers">предложите своё занятие</a>.</p></div>';
     if (d.previous || d.next) pager.innerHTML = `<button class="sec" data-act="page" data-p="${cf.page - 1}" ${d.previous ? "" : "disabled"}>← Назад</button>
       <span class="muted">стр. ${cf.page} из ${Math.ceil(d.count / 10)}</span>
       <button class="sec" data-act="page" data-p="${cf.page + 1}" ${d.next ? "" : "disabled"}>Вперёд →</button>`;
@@ -137,12 +153,12 @@ async function offerPage(id) {
   const own = me && me.id === o.author;
   const slots = o.slots.length ? o.slots.map(s => `<div class="slot">
       <b>${fmtDate(s.start_at)}</b> — ${fmtDate(s.end_at)}
-      ${s.is_taken ? '<span class="tag">занят</span>' : !me ? '<span class="muted"> · <a href="#/login">войдите</a>, чтобы записаться</span>'
+      ${s.is_taken ? '<span class="tag">занят</span>' : !me ? '<span class="muted"><a href="#/login">Войдите</a>, чтобы записаться</span>'
         : own ? "" : o.status !== "active" ? "" : `<form data-form="req" data-slot="${s.id}">
           ${field("message", "", '<textarea name="message" placeholder="Сообщение автору (необязательно)"></textarea>')}${formEnd("Записаться")}</form>`}
     </div>`).join("") : '<p class="muted">Свободных слотов нет.</p>';
-  app.innerHTML = `<article class="card"><h2>${esc(o.title)} ${o.status !== "active" ? `<span class="tag">${OSTATUS[o.status]}</span>` : ""}</h2>
-    <p class="muted">${esc(o.category_name)} · ${LEVEL[o.level]} · ${o.duration_minutes} мин · ${FORMAT[o.format]} · <a href="#/user/${o.author}">${esc(o.author_name)}</a></p>
+  app.innerHTML = `<article class="card"><h1>${esc(o.title)} ${o.status !== "active" ? `<span class="tag tag-${o.status}">${OSTATUS[o.status]}</span>` : ""}</h1>
+    ${offerMeta(o)}
     ${o.hidden_reason ? `<p class="err">Причина скрытия: ${esc(o.hidden_reason)}</p>` : ""}
     <p>${esc(o.description)}</p>
     ${me && !own ? `<button class="sec" data-act="fav" data-id="${o.id}" data-on="${o.is_favorite ? 1 : 0}">${o.is_favorite ? "★ В избранном" : "☆ В избранное"}</button>` : ""}
@@ -153,20 +169,20 @@ async function offerPage(id) {
 
 async function userPage(id) {
   const u = await api("/users/" + id);
-  app.innerHTML = `<h2>${esc(u.name)}</h2>
-    <p class="muted">Формат: ${FORMAT[u.format]} · Рейтинг: ${u.rating ? u.rating.toFixed(1) + " / 5" : "нет отзывов"}</p>
+  app.innerHTML = `<h1>${esc(u.name)}</h1>
+    <ul class="meta"><li>Формат: ${FORMAT[u.format]}</li><li>Рейтинг: ${u.rating ? u.rating.toFixed(1) + " из 5" : "нет отзывов"}</li></ul>
     <p>${esc(u.bio) || '<span class="muted">Описание не заполнено.</span>'}</p>
     <p>${u.skills.map(s => `<span class="tag">${esc(s)}</span>`).join(" ")}</p>
     <p class="muted">${u.contact_visible ? "Контакт: " + esc(u.contact) : "Контакты видны после подтверждённой встречи."}</p>
     <h3>Предложения</h3>${u.offers.map(offerCard).join("") || '<p class="muted">Нет активных предложений.</p>'}
-    <h3>Отзывы</h3>${u.reviews.map(r => `<div class="card"><b>${"★".repeat(r.score)}</b> ${esc(r.text)}<div class="muted">${esc(r.author.name)} · ${esc(r.offer_title)}</div></div>`).join("") || '<p class="muted">Отзывов пока нет.</p>'}`;
+    <h3>Отзывы</h3>${u.reviews.map(r => `<div class="card"><b>${"★".repeat(r.score)}</b> ${esc(r.text)}<div class="muted">${esc(r.author.name)}, занятие «${esc(r.offer_title)}»</div></div>`).join("") || '<p class="muted">Отзывов пока нет.</p>'}`;
 }
 
 // ---------- мои предложения ----------
 async function myOffers() {
   need();
   const [cats, d] = await Promise.all([api("/categories"), api("/offers/mine?page_size=50")]);
-  app.innerHTML = `<h2>Мои предложения</h2>
+  app.innerHTML = `<h1>Мои предложения</h1>
   <form data-form="offer" class="card">
     <h3>Новое предложение</h3>
     ${field("title", "Тема", '<input name="title" maxlength="120">')}
@@ -181,10 +197,10 @@ async function myOffers() {
     ${formEnd("Опубликовать")}
   </form>
   ${d.results.length ? d.results.map(o => `<article class="card"><h3><a href="#/offer/${o.id}">${esc(o.title)}</a> <span class="tag">${OSTATUS[o.status]}</span></h3>
-    <p class="muted">${esc(o.category_name)} · ${LEVEL[o.level]} · ${o.duration_minutes} мин · слотов впереди: ${o.slots.length}</p>
+    <ul class="meta"><li>${esc(o.category_name)}</li><li>${LEVEL[o.level]}</li><li>${o.duration_minutes} мин</li><li>слотов впереди: ${o.slots.length}</li></ul>
     ${o.hidden_reason ? `<p class="err">Причина скрытия: ${esc(o.hidden_reason)}</p>` : ""}
     ${o.status === "active" ? `<div class="row"><button class="sec" data-act="edit" data-id="${o.id}" data-title="${esc(o.title)}" data-desc="${esc(o.description)}">Изменить</button>
-      <button class="danger" data-act="archive" data-id="${o.id}">В архив</button></div>` : ""}</article>`).join("") : '<p class="muted">У вас пока нет предложений.</p>'}`;
+      <button class="danger" data-act="archive" data-id="${o.id}">В архив</button></div>` : ""}</article>`).join("") : '<p class="muted">У вас пока нет предложений. Заполните форму выше, чтобы опубликовать первое.</p>'}`;
 }
 
 // ---------- встречи и чат ----------
@@ -194,13 +210,13 @@ async function meetings() {
   need();
   const d = await api(`/requests?box=${mbox}&page_size=50`);
   d.results.forEach(r => reqs[r.id] = r);
-  app.innerHTML = `<h2>Мои встречи</h2>
+  app.innerHTML = `<h1>Мои встречи</h1>
   <div class="tabs"><button class="${mbox === "incoming" ? "" : "sec"}" data-act="box" data-b="incoming">Входящие</button>
     <button class="${mbox === "outgoing" ? "" : "sec"}" data-act="box" data-b="outgoing">Исходящие</button></div>
   ${d.results.length ? d.results.map(r => {
     const inc = mbox === "incoming", st = r.status;
     return `<article class="card"><h3><a href="#/offer/${r.offer.id}">${esc(r.offer.title)}</a> <span class="tag">${STATUS[st]}</span></h3>
-      <p class="muted">${fmtDate(r.slot.start_at)} · ${inc ? "ученик: " + esc(r.student.name) : "автор: " + esc(r.offer.author_name)}</p>
+      <ul class="meta"><li>${fmtDate(r.slot.start_at)}</li><li>${inc ? "ученик: " + esc(r.student.name) : "автор: " + esc(r.offer.author_name)}</li></ul>
       ${r.message ? `<p>«${esc(r.message)}»</p>` : ""}
       <div class="row">
         ${inc && st === "pending" ? `<button data-act="req" data-do="accept" data-id="${r.id}">Принять</button><button class="sec" data-act="req" data-do="reject" data-id="${r.id}">Отклонить</button>` : ""}
@@ -208,7 +224,7 @@ async function meetings() {
         ${((!inc && st === "pending") || st === "accepted") ? `<button class="danger" data-act="req" data-do="cancel" data-id="${r.id}">Отменить</button>` : ""}
         ${st === "accepted" || st === "completed" ? `<button class="sec" data-act="chat" data-id="${r.id}">Чат</button>` : ""}
       </div><div id="chat-${r.id}"></div></article>`;
-  }).join("") : '<p class="muted">Заявок пока нет.</p>'}`;
+  }).join("") : `<p class="muted">Заявок пока нет. ${mbox === "outgoing" ? '<a href="#/catalog">Найдите занятие в каталоге</a> и запишитесь на слот.' : "Когда кто-то запишется на ваш слот, заявка появится здесь."}</p>`}`;
 }
 async function openChat(id) {
   const box = $("#chat-" + id), r = reqs[id];
@@ -227,7 +243,7 @@ async function openChat(id) {
 async function moderation() {
   need();
   const d = await api("/moderation/reports?page_size=50"); // 403 для обычного участника → страница 403
-  app.innerHTML = `<h2>Модерация: жалобы</h2>` + (d.results.length ? d.results.map(r => `<article class="card">
+  app.innerHTML = `<h1>Модерация: жалобы</h1>` + (d.results.length ? d.results.map(r => `<article class="card">
     <h3><a href="#/offer/${r.offer.id}">${esc(r.offer.title)}</a> <span class="tag">${OSTATUS[r.offer.status]}</span></h3>
     <p class="muted">Жалоба от ${esc(r.reporter.name)}, ${fmtDate(r.created_at)}</p><p>${esc(r.reason)}</p>
     <form class="inline" data-form="resolve" data-id="${r.id}"><input name="reason" placeholder="Причина решения" style="flex:1">
@@ -239,7 +255,7 @@ async function moderation() {
 async function profile() {
   need();
   me = await api("/me");
-  app.innerHTML = `<h2>Мой профиль</h2><form data-form="profile" class="card">
+  app.innerHTML = `<h1>Мой профиль</h1><form data-form="profile" class="card">
     ${field("first_name", "Имя", `<input name="first_name" value="${esc(me.first_name)}">`)}
     ${field("bio", "О себе", `<textarea name="bio">${esc(me.bio)}</textarea>`)}
     ${field("skills", "Навыки (через запятую)", `<input name="skills" value="${esc(me.skills.join(", "))}">`)}
@@ -249,7 +265,7 @@ async function profile() {
 }
 function authForm(kind) {
   const reg = kind === "register";
-  app.innerHTML = `<h2>${reg ? "Регистрация" : "Вход"}</h2><form data-form="${kind}" class="card" style="max-width:380px">
+  app.innerHTML = `<h1>${reg ? "Регистрация" : "Вход"}</h1><form data-form="${kind}" class="card" style="max-width:380px">
     ${field("username", "Логин", '<input name="username" autocomplete="username">')}
     ${reg ? field("first_name", "Имя", '<input name="first_name">') + field("email", "Email", '<input name="email" type="email">') : ""}
     ${field("password", "Пароль", `<input name="password" type="password" autocomplete="${reg ? "new" : "current"}-password">`)}
@@ -325,6 +341,7 @@ app.addEventListener("submit", async e => {
 // ---------- обработчики кнопок ----------
 const actions = {
   logout: () => logout(),
+  burger: el => { const open = $("#nav").classList.toggle("open"); el.setAttribute("aria-expanded", String(open)); },
   page: el => { cf.page = +el.dataset.p; loadList(); },
   box: el => { mbox = el.dataset.b; route(); },
   chat: el => openChat(el.dataset.id),
