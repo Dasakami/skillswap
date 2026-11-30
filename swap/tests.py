@@ -327,3 +327,73 @@ class InfrastructureTests(Base):
             cache.clear()
         self.assertEqual(codes[:3], [400, 400, 400])
         self.assertEqual(codes[3], 429)
+
+
+class GoogleLoginTests(Base):
+    """Проверка токена у Google подменяется: тестируем логику привязки и создания аккаунтов."""
+
+    def claims(self, **kw):
+        c = {"iss": "https://accounts.google.com", "sub": "g-123", "email": "new.person@gmail.com",
+             "email_verified": True, "given_name": "Новый", "family_name": "Человек"}
+        c.update(kw)
+        return c
+
+    def google(self, claims):
+        from unittest import mock
+        with self.settings(GOOGLE_CLIENT_ID="test-client.apps.googleusercontent.com"), \
+                mock.patch("google.oauth2.id_token.verify_oauth2_token", return_value=claims):
+            return self.anon().post("/api/auth/google", {"credential": "fake.jwt.token"})
+
+    def test_creates_new_user(self):
+        r = self.google(self.claims())
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertTrue(r.json()["created"])
+        u = User.objects.get(email="new.person@gmail.com")
+        self.assertEqual((u.username, u.first_name, u.google_sub, u.role), ("new.person", "Новый", "g-123", "participant"))
+        self.assertFalse(u.has_usable_password())
+        self.assertFalse(r.json()["user"]["has_password"])
+        self.assertTrue(r.json()["user"]["google_linked"])
+
+    def test_second_login_returns_same_user(self):
+        self.google(self.claims())
+        r = self.google(self.claims())
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(r.json()["created"])
+        self.assertEqual(User.objects.filter(google_sub="g-123").count(), 1)
+
+    def test_links_existing_account_by_verified_email(self):
+        r = self.google(self.claims(email="S@X.io", sub="g-777"))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["user"]["id"], self.student.id)
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.google_sub, "g-777")
+        self.assertTrue(self.student.has_usable_password())  # старый пароль сохраняется
+
+    def test_unverified_email_rejected(self):
+        r = self.google(self.claims(email_verified=False))
+        self.assertEqual(r.status_code, 401)
+        self.assertFalse(User.objects.filter(email="new.person@gmail.com").exists())
+
+    def test_username_collision(self):
+        User.objects.create_user("new.person", "other@x.io", PW)
+        self.google(self.claims())
+        self.assertTrue(User.objects.filter(username="new.person2", google_sub="g-123").exists())
+
+    def test_blocked_user_cannot_login(self):
+        self.student.is_active = False
+        self.student.save()
+        r = self.google(self.claims(email="s@x.io"))
+        self.assertEqual(r.status_code, 403)
+
+    def test_invalid_token(self):
+        from unittest import mock
+        with self.settings(GOOGLE_CLIENT_ID="cid"), \
+                mock.patch("google.oauth2.id_token.verify_oauth2_token", side_effect=ValueError("bad")):
+            r = self.anon().post("/api/auth/google", {"credential": "x"})
+        self.assertEqual(r.status_code, 401)
+
+    def test_not_configured(self):
+        with self.settings(GOOGLE_CLIENT_ID=""):
+            r = self.anon().post("/api/auth/google", {"credential": "x"})
+            self.assertEqual(r.status_code, 400)
+            self.assertIsNone(self.anon().get("/api/config").json()["google_client_id"])

@@ -58,6 +58,8 @@ class User(AbstractUser):
     email = models.EmailField("email", unique=True)
     # Роль меняется только через Django-админку (суперпользователем); API её не принимает.
     role = models.CharField(max_length=12, choices=Role.choices, default=Role.PARTICIPANT)
+    # Идентификатор аккаунта Google («sub» из ID-токена) — заполняется при входе через Google.
+    google_sub = models.CharField(max_length=255, unique=True, null=True, blank=True, editable=False)
 
     @property
     def is_moderator(self):

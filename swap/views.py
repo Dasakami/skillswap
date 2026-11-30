@@ -11,13 +11,13 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from . import services
+from . import google_auth, services
 from .exceptions import Conflict
 from .models import (BOOKED, Category, Favorite, Format, Level, Offer, OfferStatus,
                      Report, ReportStatus, Request, RequestStatus, Review, Slot, User)
 from .pagination import DefaultPagination
 from .permissions import IsModerator, IsOfferAuthor
-from .serializers import (CategorySerializer, LoginSerializer, MeSerializer,
+from .serializers import (CategorySerializer, GoogleLoginSerializer, LoginSerializer, MeSerializer,
                           MessageSerializer, OfferSerializer, ReasonSerializer,
                           RegisterSerializer, ReportCreateSerializer, ReportSerializer,
                           RequestCreateSerializer, RequestSerializer,
@@ -67,6 +67,30 @@ class LoginView(AuthThrottleMixin, APIView):
         user = ser.validated_data["user"]
         token, _ = Token.objects.get_or_create(user=user)
         return Response({"token": token.key, "user": MeSerializer(user).data})
+
+
+class GoogleLoginView(AuthThrottleMixin, APIView):
+    """Вход/регистрация по ID-токену Google Identity Services."""
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        ser = GoogleLoginSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        claims = google_auth.verify_google_token(ser.validated_data["credential"])
+        user, created = google_auth.get_or_create_google_user(claims)
+        token, _ = Token.objects.get_or_create(user=user)
+        return Response({"token": token.key, "user": MeSerializer(user).data, "created": created},
+                        status=201 if created else 200)
+
+
+class PublicConfigView(APIView):
+    """Публичные настройки для фронтенда (без секретов)."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        from django.conf import settings
+        return Response({"google_client_id": settings.GOOGLE_CLIENT_ID or None})
 
 
 class LogoutView(APIView):

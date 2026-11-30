@@ -4,6 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
 let token = localStorage.getItem("token");
 let me = null;
+let config = { google_client_id: null };
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtDate = s => new Date(s).toLocaleString("ru-RU", { dateStyle: "medium", timeStyle: "short" });
@@ -251,7 +252,37 @@ function authForm(kind) {
     ${field("username", "Логин", '<input name="username" autocomplete="username">')}
     ${reg ? field("first_name", "Имя", '<input name="first_name">') + field("email", "Email", '<input name="email" type="email">') : ""}
     ${field("password", "Пароль", `<input name="password" type="password" autocomplete="${reg ? "new" : "current"}-password">`)}
-    ${formEnd(reg ? "Создать аккаунт" : "Войти")}</form>`;
+    ${formEnd(reg ? "Создать аккаунт" : "Войти")}</form>
+    ${config.google_client_id ? `<div class="card" style="max-width:380px"><p class="muted">или</p><div id="gbtn"></div><span class="err" id="gerr"></span></div>` : ""}
+    <p class="muted">${reg ? 'Уже есть аккаунт? <a href="#/login">Войти</a>' : 'Нет аккаунта? <a href="#/register">Зарегистрироваться</a>'}</p>`;
+  if (config.google_client_id) renderGoogleButton(reg);
+}
+
+// ---------- вход через Google (Google Identity Services) ----------
+let gisLoading = null;
+function loadGis() {
+  if (window.google && google.accounts) return Promise.resolve();
+  if (!gisLoading) gisLoading = new Promise((ok, fail) => {
+    const s = document.createElement("script");
+    s.src = "https://accounts.google.com/gsi/client"; s.async = true;
+    s.onload = ok; s.onerror = () => { gisLoading = null; fail(); };
+    document.head.appendChild(s);
+  });
+  return gisLoading;
+}
+async function renderGoogleButton(reg) {
+  try { await loadGis(); } catch { const e = $("#gerr"); if (e) e.textContent = "Не удалось загрузить вход через Google."; return; }
+  const box = $("#gbtn"); if (!box) return;
+  google.accounts.id.initialize({ client_id: config.google_client_id, callback: onGoogleCredential, ux_mode: "popup" });
+  google.accounts.id.renderButton(box, { theme: "outline", size: "large", text: reg ? "signup_with" : "signin_with", locale: "ru", width: 300 });
+}
+async function onGoogleCredential(resp) {
+  try {
+    const r = await api("/auth/google", { method: "POST", body: { credential: resp.credential } });
+    token = r.token; localStorage.setItem("token", token); me = r.user;
+    toast(r.created ? "Аккаунт создан. Заполните профиль." : "Вы вошли через Google");
+    location.hash = r.created ? "#/profile" : "#/"; route();
+  } catch (e) { const el = $("#gerr"); if (el) el.textContent = msg(e); else toast(msg(e)); }
 }
 async function loginPage() { authForm("login"); }
 async function registerPage() { authForm("register"); }
@@ -314,6 +345,7 @@ document.addEventListener("click", async e => {
 });
 
 (async function init() {
+  try { config = await api("/config"); } catch { /* без конфига — просто без Google */ }
   if (token) { try { me = await api("/me"); } catch { clearAuth(); } }
   window.addEventListener("hashchange", route);
   route();

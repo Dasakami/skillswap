@@ -6,3 +6,4 @@ psycopg[binary]>=3.2
 whitenoise>=6.7
 gunicorn>=23.0
 python-dotenv>=1.0
+google-auth[requests]>=2.35
