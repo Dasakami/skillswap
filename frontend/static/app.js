@@ -261,7 +261,15 @@ async function profile() {
     ${field("skills", "Навыки (через запятую)", `<input name="skills" value="${esc(me.skills.join(", "))}">`)}
     ${field("format", "Удобный формат", `<select name="format">${opts(FORMAT, me.format)}</select>`)}
     ${field("contact", "Контакт (виден только подтверждённому партнёру)", `<input name="contact" value="${esc(me.contact)}">`)}
-    ${formEnd("Сохранить")}</form><p><a href="#/user/${me.id}">Как видят мой профиль другие</a></p>`;
+    ${formEnd("Сохранить")}</form><p><a href="#/user/${me.id}">Как видят мой профиль другие</a></p>
+  <form data-form="password" class="card" style="max-width:460px">
+    <h2>${me.has_password ? "Сменить пароль" : "Задать пароль"}</h2>
+    ${me.has_password ? "" : '<p class="muted">Вы вошли через Google. Задайте пароль, чтобы входить и по логину.</p>'}
+    <p class="muted">Логин: <b>${esc(me.username)}</b>${me.google_linked ? ", аккаунт привязан к Google" : ""}</p>
+    ${me.has_password ? field("current_password", "Текущий пароль", '<input name="current_password" type="password" autocomplete="current-password">') : ""}
+    ${field("new_password", "Новый пароль", '<input name="new_password" type="password" autocomplete="new-password" minlength="8">')}
+    ${formEnd(me.has_password ? "Сменить пароль" : "Задать пароль")}
+    <p class="muted">После смены пароля вы выйдете на других устройствах.</p></form>`;
 }
 function authForm(kind) {
   const reg = kind === "register";
@@ -312,6 +320,11 @@ const forms = {
     await api("/me", { method: "PATCH", body: { first_name: d.get("first_name"), bio: d.get("bio"), format: d.get("format"), contact: d.get("contact"),
       skills: d.get("skills").split(",").map(s => s.trim()).filter(Boolean) } });
     me = await api("/me"); renderNav(); done(f, "Сохранено");
+  },
+  async password(f, d) {
+    const r = await api("/me/password", { method: "POST", body: { current_password: d.get("current_password") || "", new_password: d.get("new_password") } });
+    token = r.token; localStorage.setItem("token", token); me = r.user;
+    toast(me.has_password ? "Пароль сохранён" : "Готово"); route();
   },
   async req(f, d) { await api(`/slots/${f.dataset.slot}/requests`, { method: "POST", body: { message: d.get("message") } }); toast("Заявка отправлена"); location.hash = "#/meetings"; },
   async report(f, d) { await api(`/offers/${f.dataset.id}/report`, { method: "POST", body: { reason: d.get("reason") } }); f.reset(); done(f, "Жалоба отправлена"); },

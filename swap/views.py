@@ -19,7 +19,7 @@ from .models import (BOOKED, Category, Favorite, Format, Level, Offer, OfferStat
 from .pagination import DefaultPagination
 from .permissions import IsModerator, IsOfferAuthor
 from .serializers import (CategorySerializer, GoogleLoginSerializer, LoginSerializer, MeSerializer,
-                          MessageSerializer, OfferSerializer, ReasonSerializer,
+                          MessageSerializer, OfferSerializer, PasswordChangeSerializer, ReasonSerializer,
                           RegisterSerializer, ReportCreateSerializer, ReportSerializer,
                           RequestCreateSerializer, RequestSerializer,
                           ResolveReportSerializer, ReviewSerializer, SlotSerializer,
@@ -108,6 +108,20 @@ class MeView(generics.RetrieveUpdateAPIView):
 
     def get_object(self):
         return self.request.user
+
+
+class PasswordChangeView(AuthThrottleMixin, APIView):
+    """Смена (или первая установка) пароля. Старые токены отзываются, выдаётся новый."""
+
+    def post(self, request):
+        ser = PasswordChangeSerializer(data=request.data, context={"request": request})
+        ser.is_valid(raise_exception=True)
+        user = request.user
+        user.set_password(ser.validated_data["new_password"])
+        user.save(update_fields=["password"])
+        Token.objects.filter(user=user).delete()  # выход на всех остальных устройствах
+        token = Token.objects.create(user=user)
+        return Response({"token": token.key, "user": MeSerializer(user).data})
 
 
 class CategoryListView(generics.ListAPIView):

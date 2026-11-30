@@ -529,3 +529,35 @@ class DjangoAdminSmokeTests(Base):
         self.student.refresh_from_db()
         self.assertTrue(root.is_active)
         self.assertFalse(self.student.is_active)
+
+
+class PasswordChangeTests(Base):
+    def test_change_password_rotates_token(self):
+        from rest_framework.authtoken.models import Token
+        old = Token.objects.create(user=self.student)
+        r = self.as_(self.student).post("/api/me/password", {"current_password": PW, "new_password": "N3w-strong-pass"})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertNotEqual(r.json()["token"], old.key)
+        self.assertFalse(Token.objects.filter(key=old.key).exists())
+        self.student.refresh_from_db()
+        self.assertTrue(self.student.check_password("N3w-strong-pass"))
+
+    def test_wrong_current_password(self):
+        r = self.as_(self.student).post("/api/me/password", {"current_password": "nope", "new_password": "N3w-strong-pass"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("current_password", r.json()["errors"])
+
+    def test_weak_new_password(self):
+        r = self.as_(self.student).post("/api/me/password", {"current_password": PW, "new_password": "12345678"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("new_password", r.json()["errors"])
+
+    def test_google_user_sets_first_password(self):
+        self.student.set_unusable_password()
+        self.student.save()
+        r = self.as_(self.student).post("/api/me/password", {"new_password": "N3w-strong-pass"})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(r.json()["user"]["has_password"])
+
+    def test_requires_auth(self):
+        self.assertEqual(self.anon().post("/api/me/password", {"new_password": "x"}).status_code, 401)
