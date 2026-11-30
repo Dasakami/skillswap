@@ -59,6 +59,10 @@ class LoginSerializer(serializers.Serializer):
         return attrs
 
 
+class GoogleLoginSerializer(serializers.Serializer):
+    credential = serializers.CharField(max_length=4096)
+
+
 class MeSerializer(serializers.ModelSerializer):
     bio = serializers.CharField(source="profile.bio", required=False, allow_blank=True, max_length=2000)
     contact = serializers.CharField(source="profile.contact", required=False, allow_blank=True, max_length=200)
@@ -68,12 +72,20 @@ class MeSerializer(serializers.ModelSerializer):
         required=False, max_length=20,
     )
     is_moderator = serializers.BooleanField(read_only=True)
+    has_password = serializers.SerializerMethodField()
+    google_linked = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = ["id", "username", "email", "role", "is_moderator", "first_name",
-                  "bio", "contact", "format", "skills"]
+                  "bio", "contact", "format", "skills", "has_password", "google_linked"]
         read_only_fields = ["id", "username", "email", "role"]
+
+    def get_has_password(self, obj):
+        return obj.has_usable_password()
+
+    def get_google_linked(self, obj):
+        return bool(obj.google_sub)
 
     def update(self, instance, validated_data):
         profile_data = validated_data.pop("profile", {})
