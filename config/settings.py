@@ -97,9 +97,10 @@ TEMPLATES = [
 
 # DATABASE_URL (postgres://user:pass@host:5432/db) имеет приоритет; иначе — локальный SQLite.
 _sqlite_path = Path(env("SQLITE_DB_PATH", str(BASE_DIR / "db.sqlite3")))
+# пустая переменная (DATABASE_URL=) считается незаданной
 DATABASES = {
-    "default": dj_database_url.config(
-        default=f"sqlite:///{_sqlite_path}",
+    "default": dj_database_url.parse(
+        env("DATABASE_URL", "").strip() or f"sqlite:///{_sqlite_path}",
         conn_max_age=int(env("DB_CONN_MAX_AGE", "60")),
         conn_health_checks=True,
         ssl_require=env_bool("DB_SSL_REQUIRE", False),
