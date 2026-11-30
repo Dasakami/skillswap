@@ -58,6 +58,7 @@ function renderNav() {
   $("#nav").innerHTML = `<a href="#/">Каталог</a>` + (me
     ? `<a href="#/my-offers">Мои предложения</a><a href="#/meetings">Мои встречи</a>`
       + (me.is_moderator ? `<a href="#/moderation">Модерация</a>` : "")
+      + (me.is_admin ? `<a href="#/admin">Админ-панель</a>` : "")
       + `<a href="#/profile">${esc(me.first_name || me.username)}</a><a href="#" data-act="logout">Выйти</a>`
     : `<a href="#/login">Войти</a><a href="#/register">Регистрация</a>`);
 }
@@ -74,7 +75,7 @@ async function route() {
   for (const [re, fn] of routes) {
     const m = h.match(re);
     if (m) {
-      app.innerHTML = '<p class="muted">Загрузка…</p>';
+      app.innerHTML = '<p class="muted">Загрузка…</p>'; app.className = "";
       try { await fn(...m.slice(1)); } catch (e) { if (e.status !== -1) errorPage(e); }
       return;
     }

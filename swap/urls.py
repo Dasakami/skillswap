@@ -1,7 +1,7 @@
 from django.urls import path
 from rest_framework.routers import SimpleRouter
 
-from . import views
+from . import admin_api, views
 
 router = SimpleRouter(trailing_slash=False)
 router.register("offers", views.OfferViewSet, basename="offer")
@@ -31,4 +31,11 @@ urlpatterns = [
     path("moderation/reports/<int:pk>/resolve", views.ReportResolveView.as_view()),
     path("moderation/offers/<int:pk>/hide", views.OfferHideView.as_view()),
     path("moderation/offers/<int:pk>/unhide", views.OfferUnhideView.as_view()),
+
+    path("admin/stats", admin_api.StatsView.as_view()),
+    path("admin/users", admin_api.AdminUserListView.as_view()),
+    path("admin/users/<int:pk>", admin_api.AdminUserDetailView.as_view()),
+    path("admin/categories", admin_api.AdminCategoryListView.as_view()),
+    path("admin/categories/<int:pk>", admin_api.AdminCategoryDetailView.as_view()),
+    path("admin/offers", admin_api.AdminOfferListView.as_view()),
 ] + router.urls

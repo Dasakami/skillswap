@@ -72,12 +72,13 @@ class MeSerializer(serializers.ModelSerializer):
         required=False, max_length=20,
     )
     is_moderator = serializers.BooleanField(read_only=True)
+    is_admin = serializers.BooleanField(read_only=True)
     has_password = serializers.SerializerMethodField()
     google_linked = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "username", "email", "role", "is_moderator", "first_name",
+        fields = ["id", "username", "email", "role", "is_moderator", "is_admin", "first_name",
                   "bio", "contact", "format", "skills", "has_password", "google_linked"]
         read_only_fields = ["id", "username", "email", "role"]
 
