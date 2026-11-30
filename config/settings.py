@@ -35,7 +35,9 @@ def env_list(name, default=""):
     return [x.strip() for x in env(name, default).split(",") if x.strip()]
 
 
-DEBUG = env_bool("DJANGO_DEBUG", True)
+ON_VERCEL = bool(env("VERCEL"))
+# на Vercel по умолчанию продакшн-режим, локально — режим разработки
+DEBUG = env_bool("DJANGO_DEBUG", not ON_VERCEL)
 
 _DEV_KEY = "dev-insecure-key-change-me"
 SECRET_KEY = env("DJANGO_SECRET_KEY", _DEV_KEY)
@@ -43,9 +45,10 @@ if not DEBUG and SECRET_KEY == _DEV_KEY:
     raise ImproperlyConfigured("В продакшне (DJANGO_DEBUG=0) нужно задать DJANGO_SECRET_KEY.")
 
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
-# Vercel сам передаёт домен деплоя — добавляем его, чтобы превью-сборки тоже открывались.
-if env("VERCEL_URL"):
-    ALLOWED_HOSTS.append(env("VERCEL_URL"))
+# Vercel сам передаёт домены деплоя — добавляем их, чтобы открывались и превью-сборки.
+for _var in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+    if env(_var):
+        ALLOWED_HOSTS.append(env(_var))
 CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS") + [
     f"https://{h.lstrip('.')}" for h in ALLOWED_HOSTS if h not in ("localhost", "127.0.0.1", "*")
 ]
@@ -97,6 +100,17 @@ TEMPLATES = [
 
 # DATABASE_URL (postgres://user:pass@host:5432/db) имеет приоритет; иначе — локальный SQLite.
 _sqlite_path = Path(env("SQLITE_DB_PATH", str(BASE_DIR / "db.sqlite3")))
+if ON_VERCEL and not env("DATABASE_URL", "").strip():
+    # Демо-режим на Vercel без PostgreSQL: база собирается при билде (scripts/vercel_build.py),
+    # а в рантайме копируется в /tmp — файловая система функции только для чтения.
+    _bundled = BASE_DIR / "demo.sqlite3"
+    if env("SKILLSWAP_BUILD_DEMO_DB"):
+        _sqlite_path = _bundled
+    else:
+        import shutil
+        _sqlite_path = Path("/tmp/skillswap-demo.sqlite3")
+        if not _sqlite_path.exists() and _bundled.exists():
+            shutil.copyfile(_bundled, _sqlite_path)
 # пустая переменная (DATABASE_URL=) считается незаданной
 DATABASES = {
     "default": dj_database_url.parse(

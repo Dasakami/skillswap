@@ -1,0 +1,3 @@
+# Используется Vercel (зависимости — в requirements.txt).
+[tool.vercel.scripts]
+build = "python scripts/vercel_build.py"
