@@ -8,6 +8,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from . import services
@@ -26,7 +27,27 @@ from .serializers import (CategorySerializer, LoginSerializer, MeSerializer,
 
 # ======================= аутентификация / профиль =======================
 
-class RegisterView(APIView):
+class HealthView(APIView):
+    """Проверка живости для Docker/балансировщика: отвечает 200, если БД доступна."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        from django.db import connection
+        try:
+            with connection.cursor() as c:
+                c.execute("SELECT 1")
+        except Exception:
+            return Response({"status": "error", "db": False}, status=503)
+        return Response({"status": "ok", "db": True})
+
+
+class AuthThrottleMixin:
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
+
+
+class RegisterView(AuthThrottleMixin, APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -37,7 +58,7 @@ class RegisterView(APIView):
         return Response({"token": token.key, "user": MeSerializer(user).data}, status=201)
 
 
-class LoginView(APIView):
+class LoginView(AuthThrottleMixin, APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):

@@ -7,6 +7,7 @@ router = SimpleRouter(trailing_slash=False)
 router.register("offers", views.OfferViewSet, basename="offer")
 
 urlpatterns = [
+    path("health", views.HealthView.as_view()),
     path("auth/register", views.RegisterView.as_view()),
     path("auth/login", views.LoginView.as_view()),
     path("auth/logout", views.LogoutView.as_view()),
